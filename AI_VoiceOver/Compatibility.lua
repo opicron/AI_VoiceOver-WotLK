@@ -1,18 +1,29 @@
---[[
-    VOICEOVER PORTRAIT ANIMATION CHANGES SUMMARY:
-    
-    Modified hookModel function in Legacy Wrath section to fix jerky portrait animations:
-    1. Added creature vs character model detection logic in SetSequence
-    2. Implemented RUF-inspired hands-off approach for creature models 
-    3. Enhanced character model timing with SetSequenceTime optimization
-    4. Added _isCreatureModel flag to differentiate model types
-    
-    WORKING: Creature detection successfully identifies creature models by checking
-    model paths that contain "creature\\" after oldSetCreature loads the actual model.
-    Character models get optimized timing, creature models get hands-off treatment.
---]]
-
 setfenv(1, VoiceOver)
+
+ --providing some wrappers for when using retail client (such as TBC Anniversary)
+if not GetNumAddOns and C_AddOns then
+    --ADDON API
+    _G.GetNumAddOns = C_AddOns.GetNumAddOns
+    _G.GetAddOnInfo = C_AddOns.GetAddOnInfo
+    _G.GetAddOnMetadata = C_AddOns.GetAddOnMetadata
+    _G.IsAddOnLoaded = C_AddOns.IsAddOnLoaded
+    _G.IsAddOnLoadOnDemand = C_AddOns.IsAddOnLoadOnDemand
+    _G.EnableAddOn = C_AddOns.EnableAddOn
+    _G.DisableAddOn = C_AddOns.DisableAddOn
+    _G.LoadAddOn = C_AddOns.LoadAddOn
+    _G.GetAddOnEnableState = function(character, index)
+        return C_AddOns.GetAddOnEnableState(index, character) -- Note the swapped order
+    end
+    -- GOSSIP API
+    _G.GetGossipText = C_GossipInfo.GetText
+    _G.GetNumGossipActiveQuests = C_GossipInfo.GetNumActiveQuests
+    _G.GetNumGossipAvailableQuests = C_GossipInfo.GetNumAvailableQuests
+    _G.SelectGossipOption = C_GossipInfo.SelectOption
+    _G.SelectGossipActiveQuest = C_GossipInfo.SelectActiveQuest
+    _G.SelectGossipAvailableQuest = C_GossipInfo.SelectAvailableQuest
+    _G.CloseGossip = C_GossipInfo.CloseGossip
+
+end
 
 if not select then
     function select(index, ...)
@@ -180,22 +191,6 @@ elseif Version:IsBelowLegacyVersion(40000) then
     Enums.GUID.Vehicle    = tonumber("F150", 16)
     Enums.GUID.GameObject = tonumber("F110", 16)
 
-    -- Add missing GUID enum methods
-    function Enums.GUID:GetName(type)
-        if type == self.Player then return "Player"
-        elseif type == self.Item then return "Item"
-        elseif type == self.Creature then return "Creature"
-        elseif type == self.Vehicle then return "Vehicle"
-        elseif type == self.GameObject then return "GameObject"
-        end
-        return nil
-    end
-
-    function Enums.GUID:CanHaveID(type)
-        -- All defined GUID types can have IDs except Player (which uses server-generated IDs)
-        return type == self.Item or type == self.Creature or type == self.Vehicle or type == self.GameObject
-    end
-
     function Utils:GetGUIDType(guid)
         return guid and tonumber(guid:sub(3, 3 + 4 - 1), 16)
     end
@@ -219,22 +214,6 @@ elseif Version:IsBelowLegacyVersion(60000) then
     Enums.GUID.Creature   = tonumber("F13", 16)
     Enums.GUID.Vehicle    = tonumber("F15", 16)
     Enums.GUID.GameObject = tonumber("F11", 16)
-
-    -- Add missing GUID enum methods
-    function Enums.GUID:GetName(type)
-        if type == self.Player then return "Player"
-        elseif type == self.Item then return "Item"
-        elseif type == self.Creature then return "Creature"
-        elseif type == self.Vehicle then return "Vehicle"
-        elseif type == self.GameObject then return "GameObject"
-        end
-        return nil
-    end
-
-    function Enums.GUID:CanHaveID(type)
-        -- All defined GUID types can have IDs except Player (which uses server-generated IDs)
-        return type == self.Item or type == self.Creature or type == self.Vehicle or type == self.GameObject
-    end
 
     function Utils:GetGUIDType(guid)
         return guid and tonumber(guid:sub(3, 3 + 3 - 1), 16)
@@ -433,6 +412,61 @@ if Version:IsBelowLegacyVersion(70000) then
             ["character/troll/male/trollmale_npc"]                      = 1022938,
             ["character/tuskarr/male/tuskarrmale"]                      = 122738,
             ["character/vrykul/male/vrykulmale"]                        = 122815,
+            ["creature/dryad/dryad"]                                    = 2123698,
+            ["creature/keeperofthegrove/keeperofthegrove"]              = 124670,
+            ["creature/netherdrake/netherdrake"]                        = 125168,
+            ["creature/ladysylvanaswindrunner/ladysylvanaswindrunner"]  = 234701,
+            ["creature/ancientprotector/ancientprotector"]              = 122899,
+            ["creature/ancientoflore/ancientoflore"]                    = 122893,
+            ["creature/ancientofwar/ancientofwar"]                      = 122895,
+            ["creature/humlblacksmith/humlblacksmith"]                  = 124565,
+            ["creature/humscitizenmid/humscitizenmid"]                  = 124578,
+            ["creature/humanfemalefarmer/humanfemalefarmer"]            = 124452,
+            ["creature/frostnymph/frostnymph"]                          = 124025,
+            ["creature/druidbear/druidbeartauren"]                      = 123680,
+            ["creature/epicdruidflightalliance/epicdruidflightalliance"] = 123766,
+            ["creature/mammoth/mammoth"]                                = 124841,
+            ["creature/murloc/murloc"]                                  = 125024,
+            ["creature/saberworg/saberworg"]                            = 125768,
+            ["creature/ghost/ghost"]                                    = 124155,
+            ["creature/alexstrasza/ladyalexstrasa"]                     = 234501,
+            ["creature/mountaingiant/mountaingiant"]                    = 124952,
+            ["creature/bear/bear"]                                      = 123040,
+            ["creature/mountaingiantnorthrend/mountaingiant_howling"]   = 124973,
+            ["creature/mountaingiantoutland/mountaingiant_zangarmarsh"] = 124981,
+            ["creature/stonekeeper/stonekeeper"]                        = 126072,
+            ["creature/drake/drake"]                                    = 123636,
+            ["creature/thorum/thorum"]                                  = 254847,
+            ["creature/freia/freia"]                                    = 252758,
+            ["creature/hodir/hodir"]                                    = 252761,
+            ["creature/dragonwhelp/dragonwhelp"]                        = 123610,
+            ["creature/troglodyte/troglodyte"]                          = 126239,
+            ["creature/waterelemental/waterelemental"]                  = 126426,
+            ["creature/airelemental/airelemental"]                      = 122877,
+            ["creature/fireelemental/fireelemental"]                    = 123934,
+            ["creature/satyr/satyr"]                                    = 125796,
+            ["creature/tiger/tiger"]                                    = 126171,
+            ["creature/gyrocopter/gyrocopter_02"]                       = 124315,
+            ["creature/gnollcaster/gnollcaster"]                        = 124186,
+            ["creature/chicken/chicken"]                                = 123200,
+            ["creature/golemharveststage2/golemharveststage2"]          = 124243,
+            ["creature/goblin/goblinshredder"]                          = 124225,
+            ["creature/bogbeast/bogbeast"]                              = 123105,
+            ["creature/goblin/goblin"]                                  = 124224,
+            ["creature/kodobeast/kodobeast"]                            = 124694,
+            ["creature/fleshgolem/fleshgolem"]                          = 123961,
+            ["creature/seaturtle/seaturtle"]                            = 125837,
+            ["creature/gnoll/gnoll"]                                    = 124173,
+            ["creature/lostone/lostone"]                                = 124809,
+            ["creature/kodobeast/kodobeastpack"]                        = 124695,
+            ["creature/dragonspawn/dragonspawn"]                        = 123543,
+            ["creature/golemstone/golemcannonstone"]                    = 124247,
+            ["creature/succubus/succubus"]                              = 126081,
+            ["creature/mounteddeathknight/mounteddeathknight"]          = 124984,
+
+
+
+
         },
         ["HD"] = {
             ["character/scourge/female/scourgefemale"]                  = 997378,
@@ -607,7 +641,22 @@ if Version.IsLegacyVanilla or Version.IsLegacyBurningCrusade then
         frame._inUse = false
     end
 
-    -- hookModel function removed - handled by main hookModel below
+    function hookModel(self)
+        self._sequence = 0
+        hooksecurefunc(self, "ClearModel", function(self)
+            self._sequence = 0
+            self._sequenceStart = nil
+        end)
+        hooksecurefunc(self, "SetSequence", function(self, sequence)
+            self._sequence = sequence
+            self._sequenceStart = GetTime()
+        end)
+        self:HookScript("OnUpdate", function(self, elapsed)
+            if self._sequence ~= 0 then
+                self:SetSequenceTime(self._sequence, (GetTime() - self._sequenceStart) * 1000)
+            end
+        end)
+    end
 
     function FrameOverrides:HookScript(script, handler)
         if self:GetScript(script) then
@@ -982,13 +1031,6 @@ if Version.IsLegacyWrath then
         function self:SetSequence(sequence)
             self._sequence = sequence
             self._sequenceStart = GetTime()
-            
-            -- MODIFIED: Store model info to detect creature vs character models
-            -- This works because oldSetCreature loads the actual model path after generic button
-            local model = self:GetModel()
-            self._modelPath = model
-            self._isCreatureModel = model and string.find(model, "creature\\")
-            
             if not self._awaitingModel then
                 oldSetSequence(self, sequence)
             end
@@ -1020,11 +1062,7 @@ if Version.IsLegacyWrath then
                 self:SetModelScale(0.71 / self:GetEffectiveScale())
                 self:SetPosition(5 * self:GetModelScale(), 0, 2 * self:GetModelScale())
             end
-            
-            -- MODIFIED: Completely hands-off for creatures like oUF/RUF, enhanced timing for characters  
-            if self._sequence ~= 0 and not self._awaitingModel and not self._isCreatureModel then
-                -- MODIFIED: Only character models get any custom timing - creatures get zero interference
-                -- This reduces jerky animations by optimizing SetSequenceTime frequency
+            if self._sequence ~= 0 and not self._awaitingModel then
                 self:SetSequenceTime(self._sequence, (GetTime() - self._sequenceStart) * 1000)
             end
         end)
@@ -1049,7 +1087,7 @@ if Version.IsRetailVanilla then
     GetGossipText = C_GossipInfo.GetText
     GetNumGossipActiveQuests = C_GossipInfo.GetNumActiveQuests
     GetNumGossipAvailableQuests = C_GossipInfo.GetNumAvailableQuests
-    
+
     function Addon.OnAddonLoad.Leatrix_Plus()
         C_Timer.After(0, function() -- Let it run its ADDON_LOADED code
             hooksecurefunc("QuestLog_Update", function()

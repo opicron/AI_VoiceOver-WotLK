@@ -1,5 +1,6 @@
 setfenv(1, VoiceOver)
 
+
 local CURRENT_MODULE_VERSION = 1
 local FORCE_ENABLE_DISABLED_MODULES = true
 local LOAD_ALL_MODULES = true
@@ -28,6 +29,9 @@ local LOAD_ALL_MODULES = true
 ---@field ObjectNameLookupByObjectID table<number, string> Maps GameObject ID to GameObject name
 ---@field ItemNameLookupByItemID table<number, string> Maps Item ID to Item name
 ---@field SoundLengthLookupByFileName table<string, number> Maps sound filenames to their duration in seconds
+---@field MultiSpeakerQuests table<string, table<number, table<string, string>>> Maps event suffixes to quest IDs, which map race-gender combinations to audio prefixes
+---@field MultiSpeakerGossip table<string, string, table<string, string>> Maps npc names with multiple speakers to correct audio hash
+---@field MultiSpeakerQuestLog table<number, string> Maps quest ids with multiple speakers to racegender combinations
 
 ---@class AvailableDataModule
 ---@field AddonName string Addon name
@@ -59,14 +63,84 @@ DataModules =
     ---@type AvailableDataModule[]
     availableModules = {
         {
-            AddonName = "Updates by Aelak",
-            Title = "Updates by Aelak!  Maybe....",
+            AddonName = "AI_VoiceOverData_Vanilla",
+            Title = "VoiceOver Data - Vanilla",
             ContentVersion = "0.1",
             RelevantAboveVersion = 0,
-            URL = "discord.gg/jHPsF2dt9y",
+            URL = "https://www.curseforge.com/wow/addons/voiceover-sounds-vanilla",
+        },
+	{
+            AddonName = "AI_VoiceOverData_VanillaExtra",
+            Title = "VoiceOver Data - Vanilla Extra",
+            ContentVersion = "1.5",
+            RelevantAboveVersion = 0,
+	    URL = "https://www.curseforge.com/wow/addons/voiceover-vanillaextra-audio",
+        },
+	{
+            AddonName = "AI_VoiceOverData_TBC",
+            Title = "VoiceOver Data - TBC",
+            ContentVersion = "1.4",
+            RelevantAboveVersion = 0,
+	    URL = "https://www.curseforge.com/wow/addons/voiceover-tbc-audio",
+        },
+	{
+            AddonName = "AI_VoiceOverData_WoTLK",
+            Title = "VoiceOver Data - WoTLK",
+            ContentVersion = "1.1",
+            RelevantAboveVersion = 0,
+	    URL = "https://www.curseforge.com/wow/addons/voiceover-wotlk-audio",
         },
     },
 }
+local tempModel = CreateFrame("PlayerModel")
+
+function DataModules:GetQuestFileName(soundData, suffix)
+    local questID = soundData.questID
+
+    local isQuestLogPlayback = (QuestLogFrame and QuestLogFrame:IsShown()) or (QuestMapFrame and QuestMapFrame:IsShown())
+
+    if isQuestLogPlayback then
+      for _, module in self:GetModules() do
+        local data = module.MultiSpeakerQuestLog
+        if data and data[questID] then
+          local prefix = data[questID]
+          if prefix then
+              -- Return the custom multi-speaker format: "prefix-questID-suffix"
+              return format("%s-%d-%s", prefix, questID, suffix)
+          end
+        end
+      end
+      return format("%d-%s", questID, suffix)
+    end
+    -- Check if the quest matches the currently viewed log quest
+    if UnitExists("target") then
+      tempModel:ClearModel()
+      tempModel:SetUnit("target")
+      local targetmodel = tempModel:GetModel()
+      if targetmodel and type(targetmodel) == "string" then
+        local speaker = string.match(targetmodel, "([^\\|^/]+)%.m2$")
+        if speaker then
+          for _, module in self:GetModules() do
+            local data = module.MultiSpeakerQuests
+            if data and data[suffix] then
+              -- Check if this specific Quest ID exists in our multi-speaker overrides
+              if questID and data[suffix][questID] then
+                  -- Check if the interacting NPC name is mapped to a prefix
+                  local prefix = data[suffix][questID][speaker]
+
+                  if prefix then
+                      -- Return the custom multi-speaker format: "prefix-questID-suffix"
+                      return format("%s-%d-%s", prefix, questID, suffix)
+                  end
+              end
+            end
+          end
+        end
+      end
+    end
+    -- Fallback: Return the original default format if no override matches
+    return format("%d-%s", questID, suffix)
+end
 
 ---@param a DataModule|DataModuleMetadata
 ---@param b DataModule|DataModuleMetadata
@@ -268,19 +342,49 @@ function DataModules:GetNPCGossipTextHash(soundData)
 
     local text_entries = {}
 
-    for _, module in self:GetModules() do
-        local data = module[table]
-        if data then
-            local npc_gossip_table = data[npc]
-            if npc_gossip_table then
-                for text, hash in pairs(npc_gossip_table) do
-                    text_entries[text] = text_entries[text] or
-                        hash -- Respect module priority, don't overwrite the entry if there is already one
-                end
-            end
+    local speaker = nil
+    if UnitExists("target") then
+      local tempModel = CreateFrame("PlayerModel")
+      tempModel:SetUnit("target")
+      local targetmodel = tempModel:GetModel()
+      if targetmodel and type(targetmodel) == "string" then
+        speaker = string.match(targetmodel, "([^\\|^/]+)%.m2$")
+      end
+    end
+    local npc_name = replaceDoubleQuotes(soundData.name)
+
+
+    if speaker then
+      for _, module in self:GetModules() do
+        local multidata = module.MultiSpeakerGossip
+        if multidata and multidata[npc_name] and multidata[npc_name][speaker] then
+          local npc_gossip_table = multidata[npc_name][speaker]
+          for text, hash in pairs(npc_gossip_table) do
+              text_entries[text] = text_entries[text] or hash -- Respect module priority, don't overwrite the entry if there is already one
+          end
         end
+      end
     end
 
+    local best_result = FuzzySearchBestKeys(text, text_entries)
+    if best_result then
+      return best_result and best_result.value
+    end
+
+
+    text_entries = {}
+    for _, module in self:GetModules() do
+      local data = module[table]
+      if data then
+          local npc_gossip_table = data[npc]
+          if npc_gossip_table then
+              for text, hash in pairs(npc_gossip_table) do
+                  text_entries[text] = text_entries[text] or
+                      hash -- Respect module priority, don't overwrite the entry if there is already one
+              end
+          end
+      end
+    end
     local best_result = FuzzySearchBestKeys(text, text_entries)
     return best_result and best_result.value
 end
@@ -325,17 +429,19 @@ end
 function DataModules:GetQuestID(source, title, npcName, text)
     local cleanedTitle = replaceDoubleQuotes(title)
     local cleanedNPCName = replaceDoubleQuotes(npcName)
-    local cleanedText = replaceDoubleQuotes(getFirstNWords(text, 15)) ..
-        " " .. replaceDoubleQuotes(getLastNWords(text, 15))
+    local cleanedText = replaceDoubleQuotes(getFirstNWords(text, 20)) ..
+        " " .. replaceDoubleQuotes(getLastNWords(text, 20))
     local text_entries = {}
-
+    
     for _, module in self:GetModules() do
+
         local data = module.QuestIDLookup
         if data then
             local titleLookup = data[source][cleanedTitle]
             if titleLookup then
                 if type(titleLookup) == "number" then
                     return titleLookup
+
                 else
                     -- else titleLookup is a table and we need to search it further
                     local npcLookup = titleLookup[cleanedNPCName]
@@ -347,15 +453,21 @@ function DataModules:GetQuestID(source, title, npcName, text)
                                 text_entries[text] = text_entries[text] or
                                     ID -- Respect module priority, don't overwrite the entry if there is already one
                             end
+                            -- MOVE THE SEARCH HERE
+                            local best_result = FuzzySearchBestKeys(cleanedText, text_entries)
+                            if best_result then
+                                return best_result.value -- This exits the WHOLE function immediately
+
+                            end
                         end
                     end
                 end
             end
         end
     end
-
     local best_result = FuzzySearchBestKeys(cleanedText, text_entries)
     return best_result and best_result.value
+
 end
 
 ---@param questID number
@@ -418,81 +530,9 @@ end
 ---@type table<SoundEvent, fun(soundData: SoundData): string|nil>
 local getFileNameForEvent =
 {
-    [Enums.SoundEvent.QuestAccept]   = function(soundData)
-        Debug:Print("GUID: " .. (soundData.unitGUID or "nil"), "QuestAccept")
-        local npcId = soundData.unitGUID and Utils:GetIDFromGUID(soundData.unitGUID)
-        if npcId then
-            Debug:Print("Interacting with NPCID: " .. npcId, "QuestAccept")
-            local specificFileName = format("%d-accept-%d", soundData.questID, npcId)
-            Debug:Print("Searching for specific format: " .. specificFileName, "QuestAccept")
-            
-            -- Verificar si existe el archivo específico
-            for _, module in DataModules:GetModules() do
-                local data = module.SoundLengthLookupByFileName
-                if data then
-                    local length = data[specificFileName]
-                    if length then
-                        Debug:Print("Found specific format: " .. specificFileName, "QuestAccept")
-                        return specificFileName
-                    end
-                end
-            end
-            Debug:Print("No specific format found, using generic format", "QuestAccept")
-        else
-            Debug:Print("No NPCID found in GUID", "QuestAccept")
-        end
-        return format("%d-%s", soundData.questID, "accept")
-    end,
-    [Enums.SoundEvent.QuestProgress] = function(soundData)
-        Debug:Print("GUID: " .. (soundData.unitGUID or "nil"), "QuestProgress")
-        local npcId = soundData.unitGUID and Utils:GetIDFromGUID(soundData.unitGUID)
-        if npcId then
-            Debug:Print("Interacting with NPCID: " .. npcId, "QuestProgress")
-            local specificFileName = format("%d-progress-%d", soundData.questID, npcId)
-            Debug:Print("Searching for specific format: " .. specificFileName, "QuestProgress")
-            
-            -- Verificar si existe el archivo específico
-            for _, module in DataModules:GetModules() do
-                local data = module.SoundLengthLookupByFileName
-                if data then
-                    local length = data[specificFileName]
-                    if length then
-                        Debug:Print("Found specific format: " .. specificFileName, "QuestProgress")
-                        return specificFileName
-                    end
-                end
-            end
-            Debug:Print("No specific format found, using generic format", "QuestProgress")
-        else
-            Debug:Print("No NPCID found in GUID", "QuestProgress")
-        end
-        return format("%d-%s", soundData.questID, "progress")
-    end,
-    [Enums.SoundEvent.QuestComplete] = function(soundData)
-        Debug:Print("GUID: " .. (soundData.unitGUID or "nil"), "QuestComplete")
-        local npcId = soundData.unitGUID and Utils:GetIDFromGUID(soundData.unitGUID)
-        if npcId then
-            Debug:Print("Interacting with NPCID: " .. npcId, "QuestComplete")
-            local specificFileName = format("%d-complete-%d", soundData.questID, npcId)
-            Debug:Print("Searching for specific format: " .. specificFileName, "QuestComplete")
-            
-            -- Verificar si existe el archivo específico
-            for _, module in DataModules:GetModules() do
-                local data = module.SoundLengthLookupByFileName
-                if data then
-                    local length = data[specificFileName]
-                    if length then
-                        Debug:Print("Found specific format: " .. specificFileName, "QuestComplete")
-                        return specificFileName
-                    end
-                end
-            end
-            Debug:Print("No specific format found, using generic format", "QuestComplete")
-        else
-            Debug:Print("No NPCID found in GUID", "QuestComplete")
-        end
-        return format("%d-%s", soundData.questID, "complete")
-    end,
+    [Enums.SoundEvent.QuestAccept]   = function(soundData) return DataModules:GetQuestFileName(soundData, "accept") end,
+    [Enums.SoundEvent.QuestProgress] = function(soundData) return DataModules:GetQuestFileName(soundData, "progress") end,
+    [Enums.SoundEvent.QuestComplete] = function(soundData) return DataModules:GetQuestFileName(soundData, "complete") end,
     [Enums.SoundEvent.QuestGreeting] = function(soundData) return DataModules:GetNPCGossipTextHash(soundData) end,
     [Enums.SoundEvent.Gossip]        = function(soundData) return DataModules:GetNPCGossipTextHash(soundData) end,
 }
@@ -507,34 +547,23 @@ setmetatable(getFileNameForEvent,
 ---@param soundData SoundData
 ---@return boolean found Whether the sound is found and can be played
 function DataModules:PrepareSound(soundData)
-    -- Only determine filename if not already provided
-    if not soundData.fileName then
-        Debug:Print("PrepareSound: fileName not provided, determining using getFileNameForEvent for event: " .. (Enums.SoundEvent:GetName(soundData.event) or soundData.event), "DataModules")
-        soundData.fileName = getFileNameForEvent[soundData.event](soundData)
-    else
-        Debug:Print("PrepareSound: fileName WAS provided: " .. soundData.fileName, "DataModules")
-    end
-
+    soundData.fileName = getFileNameForEvent[soundData.event](soundData)
     if soundData.fileName == nil then
-        Debug:Print("PrepareSound: fileName is nil, returning false.", "DataModules")
         return false
     end
 
+    --local activeModel = soundData.modelFrame:GetModel()
+
     for _, module in self:GetModules() do
-        Debug:Print("PrepareSound: Checking module " .. module.METADATA.AddonName .. " for file: " .. soundData.fileName, "DataModules")
         local data = module.SoundLengthLookupByFileName
         if data then
             local playerGenderedFileName = DataModules:AddPlayerGenderToFilename(soundData.fileName)
-            Debug:Print("PrepareSound: Checking gendered: " .. playerGenderedFileName .. " and non-gendered: " .. soundData.fileName, "DataModules")
             local length = data[playerGenderedFileName]
             if length then
-                Debug:Print("PrepareSound: Found gendered match: " .. playerGenderedFileName .. " with length " .. length, "DataModules")
                 soundData.fileName = playerGenderedFileName
+
             else
                 length = data[soundData.fileName]
-                if length then
-                    Debug:Print("PrepareSound: Found non-gendered match: " .. soundData.fileName .. " with length " .. length, "DataModules")
-                end
             end
             if length then
                 soundData.filePath = format([[Interface\AddOns\%s\%s]], module.METADATA.AddonName,
@@ -542,15 +571,14 @@ function DataModules:PrepareSound(soundData)
                     soundData.fileName)
                 soundData.length = length
                 soundData.module = module
-                Debug:Print("PrepareSound: Success! Found file in module " .. module.METADATA.AddonName .. ". Path: " .. soundData.filePath .. " Length: " .. soundData.length, "DataModules")
                 return true
             end
         end
     end
 
-    Debug:Print("PrepareSound: Failed to find filename \"" .. soundData.fileName .. "\" in any loaded module's SoundLengthLookupByFileName.", "DataModules")
     return false
 end
+
 
 function DataModules:AddPlayerGenderToFilename(fileName)
     local playerGender = UnitSex("player")
@@ -564,81 +592,46 @@ function DataModules:AddPlayerGenderToFilename(fileName)
     end
 end
 
---- Checks if any sound file exists for a given quest and event (generic or specific with any NPCID)
---- Used by Quest Tracker to enable the play button even if only specific NPCID version exists.
----@param questID number
----@param event SoundEvent
----@return boolean found
-function DataModules:DoesQuestSoundExist(questID, event)
-    local eventStringMap = {
-        [Enums.SoundEvent.QuestAccept]   = "accept",
-        [Enums.SoundEvent.QuestProgress] = "progress",
-        [Enums.SoundEvent.QuestComplete] = "complete",
-        -- Only QuestAccept seems needed by the tracker button currently
-    }
-    local eventString = eventStringMap[event]
-    if not eventString then
-        Debug:Print("DoesQuestSoundExist called with unhandled event: " .. (Enums.SoundEvent:GetName(event) or event), "DataModules")
-        return false
-    end
-
-    local basePrefix = format("%d-%s", questID, eventString) -- e.g., "9279-accept"
-
-    for _, module in self:GetModules() do
-        if module.SoundLengthLookupByFileName then
-            for filename, _ in pairs(module.SoundLengthLookupByFileName) do
-                local cleanFilename = filename:gsub("^[mf]%-", "") -- Remove potential gender prefix
-                -- Check if the clean filename matches the generic pattern (e.g., "9279-accept")
-                -- or starts with the specific pattern (e.g., "9279-accept-")
-                if cleanFilename == basePrefix or cleanFilename:find(basePrefix .. "-", 1, true) == 1 then
-                    return true -- Found a matching file (either generic or specific)
-                end
-            end
-        end
-    end
-
-    -- Debug:Print("DoesQuestSoundExist found no match for QuestID: " .. questID .. ", Event: " .. eventString, "DataModules")
-    return false -- No matching file found in any module
+-- Normalize a title: trims, removes quotes, lowercases
+local function normalizeTitle(s)
+    if not s then return "" end
+    s = s:match('^%s*(.-)%s*$')     -- trim whitespace
+    s = s:gsub('["\']', '')         -- remove single and double quotes
+    s = s:gsub("[\r\n]", "")        -- remove any newlines
+    return s:lower()
 end
 
---- Finds the exact filename of the first specific quest sound file (questid-event-npcid.mp3) found for a given quest/event.
---- Iterates through modules respecting priority.
---- Returns the full filename (including potential gender prefix) or nil if none found.
----@param questID number
----@param event SoundEvent
----@return string? filename
-function DataModules:FindFirstSpecificQuestSoundFile(questID, event)
-    local eventStringMap = {
-        [Enums.SoundEvent.QuestAccept]   = "accept",
-        [Enums.SoundEvent.QuestProgress] = "progress",
-        [Enums.SoundEvent.QuestComplete] = "complete",
-    }
-    local eventString = eventStringMap[event]
-    if not eventString then return nil end
+local function titlesMatch(a, b)
+    return normalizeTitle(a) == normalizeTitle(b)
+end
 
-    local specificPrefix = format("%d-%s-", questID, eventString) -- e.g., "9279-accept-"
+function DataModules:GetQuestIDByTitle(title)
+    local normTitle = normalizeTitle(title)
 
-    for _, module in self:GetModules() do -- Iterates respecting priority
-        if module.SoundLengthLookupByFileName then
-            -- We need a consistent order to pick the *first* match reliably if multiple exist within the *same* module
-            -- Sorting keys might be slow if done often, but necessary for determinism.
-            local sortedFilenames = {}
-            for filename in pairs(module.SoundLengthLookupByFileName) do
-                table.insert(sortedFilenames, filename)
-            end
-            table.sort(sortedFilenames)
-
-            for _, filename in ipairs(sortedFilenames) do
-                local cleanFilename = filename:gsub("^[mf]%-", "") -- Remove potential gender prefix for matching
-                if cleanFilename:find(specificPrefix, 1, true) == 1 then
-                    -- Found a specific file matching the pattern
-                    Debug:Print("FindFirstSpecificQuestSoundFile found: " .. filename .. " for QuestID: " .. questID .. " Event: " .. eventString, "DataModules")
-                    return filename -- Return the original filename (with prefix)
+    for _, module in self:GetModules() do
+        local data = module.QuestIDLookup
+        if data then
+            for _, tableName in ipairs({"accept", "complete"}) do
+                local tbl = data[tableName]
+                if tbl then
+                    for key, val in pairs(tbl) do
+                        -- handle nested tables automatically
+                        if type(val) == "number" then
+                            if titlesMatch(key, normTitle) then
+                                return val
+                            end
+                        elseif type(val) == "table" then
+                            for nestedKey, nestedID in pairs(val) do
+                                if titlesMatch(nestedKey, normTitle) then
+                                    return nestedID
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
     end
 
-    -- Debug:Print("FindFirstSpecificQuestSoundFile found NO specific match for QuestID: " .. questID .. ", Event: " .. eventString, "DataModules")
-    return nil -- No specific file found in any module
+    return nil
 end
